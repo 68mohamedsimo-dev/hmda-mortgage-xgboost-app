@@ -3,4 +3,4 @@ __pycache__/
 .venv/
  .env
 *.csv 
-xgboost.md/
+xgboost.md
