@@ -1,0 +1,14 @@
+.git
+.gitignore
+.gitattributes
+.env
+.venv
+__pycache__
+*.pyc
+notebooks
+assets
+*.csv
+README.md
+LICENSE
+schema.sql
+xgboost.md
