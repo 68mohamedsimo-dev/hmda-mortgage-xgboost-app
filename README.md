@@ -7,6 +7,7 @@
 ![Streamlit](https://img.shields.io/badge/Streamlit-Frontend-FF4B4B)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-Neon%20Cloud-336791)
 ![SHAP](https://img.shields.io/badge/Explainability-SHAP-purple)
+![Docker](https://img.shields.io/badge/Docker-Containerized-2496ED)
 ![License](https://img.shields.io/badge/License-MIT-green)
 
 An **end-to-end** mortgage underwriting application trained on **29,929** Home Mortgage Disclosure Act (HMDA) loan records. Starting from **99 raw columns**, the dataset was pruned to **13 clean modeling features** (removing ~99%-missing columns, ECOA protected classes such as `sex`/`race`, and post-decision leakage columns like `denial_reason`). A loan officer submits an application via **Streamlit**, receives a real-time **XGBoost** risk decision from **FastAPI** at a **policy-tuned 70% cutoff**, inspects an interactive **SHAP `%` Waterfall chart**, and audits past decisions stored in **Neon Serverless PostgreSQL**.
@@ -41,9 +42,10 @@ An **end-to-end** mortgage underwriting application trained on **29,929** Home M
 ## Architecture & Tech Stack
 - **Preprocessing & Model (`transform.py`, `mortgage_pipeline.pkl`):** `scikit-learn` `Pipeline` + `ColumnTransformer` (`.set_output(transform='pandas')`, `verbose_feature_names_out=False`) paired with `XGBoost` (`tree_method='hist'`, `enable_categorical=True`).
 - **Explainability:** `SHAP` `TreeExplainer` + `Plotly` converting log-odds into proportional percentage-point waterfall impacts per applicant.
-- **Backend API (`main.py`):** `FastAPI` with Command-Query Separation (`POST /predict` for scoring + atomic DB writes, `GET /history/{national_id}` for indexed audit reads).
-- **Frontend UI (`app.py`):** `Streamlit` underwriting form (with auto-calculated `loan_to_value_ratio`), KPI verdict banner, interactive SHAP chart, and historical audit lookup.
+- **Backend API (`main.py`):** `FastAPI` with Command-Query Separation (`POST /predict` for scoring + atomic DB writes, `GET /history/{national_id}` protected by fail-closed `X-API-Key` header validation via `secrets.compare_digest`).
+- **Frontend UI (`app.py`):** `Streamlit` underwriting form (with auto-calculated `loan_to_value_ratio`), KPI verdict banner, interactive SHAP chart, and authenticated historical audit lookup.
 - **Database (`database.py`, `schema.sql`):** `Neon Serverless PostgreSQL` via `psycopg2` using a 3-table normalized schema with `JSONB` SHAP storage.
+- **Containerization (`Dockerfile`, `start.sh`, `.dockerignore`):** Non-root (`UID 1000`) `python:3.13-slim` + `libgomp1` image with `xgboost-cpu==3.4.1`, dependency layer caching, private FastAPI (`127.0.0.1:8000`), and public Streamlit (`0.0.0.0:7860`).
 
 ---
 
@@ -67,7 +69,7 @@ Normalized 3-table PostgreSQL design defined in [schema.sql](schema.sql) (`borro
 ## How to Install and Run Locally
 
 ### Prerequisites
-- Python `3.12+` (tested on Python `3.13`; required by `xgboost==3.4.1`)
+- Python `3.12+` (tested on Python `3.13`; required by `xgboost-cpu==3.4.1`)
 - A PostgreSQL database (e.g., [Neon](https://neon.tech))
 
 ### 1. Clone the Repository
@@ -87,10 +89,11 @@ python -m venv .venv
 pip install -r requirements.txt
 ```
 
-### 3. Set Database Connection String & Initialize Schema
+### 3. Set Environment Variables & Initialize Schema
 ```powershell
 # Windows PowerShell:
 $env:DATABASE_URL="postgresql://<user>:<password>@<host>/<dbname>?sslmode=require"
+$env:API_KEY="your-officer-passcode"
 
 # Create the 3 tables in PostgreSQL (or paste schema.sql into the Neon SQL Editor):
 psql "$env:DATABASE_URL" -f schema.sql
@@ -105,12 +108,25 @@ python -m uvicorn main:app --reload
 python -m streamlit run app.py
 ```
 
+### Option B — Run with Docker (Recommended)
+Create a local `.env` file in the project root (ignored by `.gitignore` and `.dockerignore`):
+```env
+DATABASE_URL=postgresql://<user>:<password>@<host>/<dbname>?sslmode=require
+API_KEY=your-officer-passcode
+```
+Then build and run the container:
+```bash
+docker build -t hmda-app .
+docker run -d --name hmda-live -p 7860:7860 --env-file .env hmda-app
+```
+Open `http://localhost:7860` in your browser.
+
 ---
 
 ## How to Use
-1. Open `http://localhost:8501` in your browser.
+1. Open `http://localhost:8501` (or `http://localhost:7860` with Docker) in your browser.
 2. **Live Underwriting (`POST /predict`):** Fill in borrower details and the 13 loan/property features to get the Approved/Denied verdict, KPI cards, and interactive `%` SHAP Waterfall. Every decision is saved atomically to PostgreSQL.
-3. **Audit History (`GET /history/{national_id}`):** Query any borrower by `National ID` to pull past applications, decisions, and stored `JSONB` SHAP attributions:
+3. **Audit History (`GET /history/{national_id}`):** Enter the `Officer API Key` and a borrower's `National ID` to pull past applications, decisions, and stored `JSONB` SHAP attributions:
 
 ![Borrower Audit & History Lookup](assets/borrower_audit.png)
 
@@ -121,15 +137,16 @@ python -m streamlit run app.py
 ## Limitations
 - **Proxy Target (`action_taken` ≠ Loan Default):** The model predicts historical lender approval/denial decisions from HMDA filings, not post-origination loan repayment or credit default.
 - **Uncalibrated Probabilities:** Model outputs are thresholded at a policy-tuned `0.70` cutoff. No Platt scaling, Isotonic calibration, or Brier score calibration check was performed, so raw scores should be interpreted as risk rankings rather than true empirical probabilities.
-- **Local-Only Endpoint Security:** `GET /history/{national_id}` does not yet enforce authentication or authorization; access control must be added before exposing the API publicly.
+- **Shared API-Key Access Control:** `GET /history/{national_id}` enforces a shared officer `X-API-Key` header (`secrets.compare_digest`), closing unauthenticated IDOR access; multi-branch production deployment would upgrade to per-officer JWT + RBAC for individual audit attribution.
 - **Static Training Snapshot:** Trained on a single historical HMDA snapshot (`29,929` rows) without automated feature-drift or concept-drift monitoring.
 
 ---
 
 ## Roadmap
-- Add authentication to `GET /history/{national_id}` before public deployment.
-- Containerize FastAPI (`8000`) + Streamlit (`7860`) in Docker and deploy live on **Hugging Face Spaces (Docker SDK)**.
-- Add a Champion (`v1.0`) vs. Challenger (`v2.0`) retraining script (`train.py`) and `pytest` unit tests for `transform.py`.
+- [x] Protect `GET /history/{national_id}` with server-side `X-API-Key` authentication (`secrets.compare_digest`).
+- [x] Containerize FastAPI (`127.0.0.1:8000`) + Streamlit (`0.0.0.0:7860`) in a non-root `python:3.13-slim` Docker image with `xgboost-cpu`.
+- [ ] Deploy live on **Hugging Face Spaces (Docker SDK)** and add a clickable Live Demo badge.
+- [ ] Add `pytest` unit tests (`tests/test_transform.py`), a Champion (`v1.0`) vs. Challenger (`v2.0`) retraining script (`train.py`), and GitHub Actions CI.
 
 ---
 
