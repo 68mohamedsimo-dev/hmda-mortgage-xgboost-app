@@ -1,5 +1,5 @@
 import __main__
-from fastapi import FastAPI
+from fastapi import FastAPI, Header, HTTPException
 from pydantic import BaseModel
 import joblib
 import shap
@@ -8,6 +8,8 @@ import pandas as pd
 from sklearn.base import BaseEstimator, TransformerMixin
 from transform import CastCategories,ConvertValues
 from database import save_prediction, get_borrower_history
+import os
+import secrets 
  # for shap_values got from fastapi to enter the database as json and
 # realdictcursor to return clean labeled dictionaries
 
@@ -17,7 +19,9 @@ __main__.CastCategories = CastCategories
 
 # LOADING FASTAPI WITH TITLE FOR SWAGGER UI
 app = FastAPI(title = "HMDA Mortgage Approval API")
-
+# Load the officer API key from runtime environment variables (Docker -e / HF Space Secrets)
+# Never hardcode secrets in source code; returns None if not configured (fail-closed)
+API_KEY = os.getenv("API_KEY")
 # LOADING OUR PICKLE FILE 
 pipeline = joblib.load("mortgage_pipeline.pkl")
 
@@ -79,7 +83,11 @@ def predict(application: LoanApplication):
         }
 
 @app.get("/history/{national_id}")
-def get_history(national_id:str):
+def get_history(national_id:str,x_api_key:str | None = Header(default=None)):
+         # Fail-closed check: reject if server API_KEY is unset, header is missing, or keys don't match
+        # secrets.compare_digest prevents timing attacks that guess keys character by character
+        if not API_KEY or not x_api_key or not secrets.compare_digest(x_api_key, API_KEY):
+                raise HTTPException(status_code=401, detail="Invalid or missing API key")
         history = get_borrower_history(national_id)
         return {"history":history}        
 

@@ -316,18 +316,26 @@ if submitted: # THIS FUNCTION IS MADE SO IT CONVERTS ANY INCOME OR tract_to_msa_
     st.plotly_chart(fig, use_container_width=True)
 st.divider()
 st.subheader("🔍 Borrower Audit & History Lookup")
-search_col1, search_col2 = st.columns([3, 1])
+# 3-column audit bar: Borrower National ID | Masked Officer API Key | Search Button
+search_col1, search_col2, search_col3 = st.columns([2, 2, 1])
 search_national_id = search_col1.text_input("🔢 Enter Borrower National ID / SSN to Audit", placeholder="e.g. NAT-984120")
-search_clicked = search_col2.button("🔎 Search Borrower History", use_container_width=True)  
+# type="password" masks the typed key on screen (••••••)
+officer_api_key = search_col2.text_input("🔑 Officer API Key", type="password", placeholder="Enter officer passcode")
+search_clicked = search_col3.button("🔎 Search Borrower History", use_container_width=True)
 if search_clicked:
     if not search_national_id.strip():
         st.warning("⚠️ Please enter a National ID / SSN to search.")
     else:
-        history_res = requests.get(f"http://127.0.0.1:8000/history/{search_national_id.strip()}")
-        history = history_res.json()["history"] 
-        if not history:
-            st.info(f"ℹ️ No past loan applications found for National ID: **{search_national_id.strip()}**")
+        headers = {"X-API-Key": officer_api_key.strip()}
+        history_res = requests.get(f"http://127.0.0.1:8000/history/{search_national_id.strip()}",headers=headers)
+          # Handle 401 Unauthorized cleanly instead of crashing when parsing JSON
+        if history_res.status_code == 401:
+            st.error("🔒 Unauthorized: Invalid or missing Officer API Key.")
         else:
-            st.success(f"✅ Found **{len(history)}** application(s) for **{history[0]['full_name']}** (`{search_national_id.strip()}`)")
-            st.dataframe(history, use_container_width=True)        
+            history = history_res.json()["history"]
+            if not history:
+                st.info(f"ℹ️ No past loan applications found for National ID: **{search_national_id.strip()}**")
+            else:
+                st.success(f"✅ Found **{len(history)}** application(s) for **{history[0]['full_name']}** (`{search_national_id.strip()}`)")
+                st.dataframe(history, use_container_width=True)      
 
