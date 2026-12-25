@@ -3,7 +3,8 @@ import requests
 import numpy as np
 import plotly.graph_objects as go
 import shap
-
+import os
+API_URL = os.getenv("API_URL", "http://127.0.0.1:8000")
 st.set_page_config(page_title="HMDA Mortgage Underwriter", page_icon="🏦", layout="wide")
 st.markdown("""
     <style>
@@ -261,7 +262,7 @@ if submitted: # THIS FUNCTION IS MADE SO IT CONVERTS ANY INCOME OR tract_to_msa_
         #DISPLAYS A CLEAR ANIMATION SPINNER
     with st.spinner("Running XGBoost Underwriting & TreeSHAP Audit..."):
             #SEND POST REQUEST TO PORT 8000 , CHANGE THE PYTHON DICTIONARY TO JSON FORMAT
-            response = requests.post("http://127.0.0.1:8000/predict", json=payload)
+            response = requests.post(f"{API_URL}/predict", json=payload)
             #PARSE THE JSON FORMAT COMING FROM API TO PYTHON DICTIONARY
             data = response.json()
     prob = data["approval_probability"]
@@ -327,7 +328,7 @@ if search_clicked:
         st.warning("⚠️ Please enter a National ID / SSN to search.")
     else:
         headers = {"X-API-Key": officer_api_key.strip()}
-        history_res = requests.get(f"http://127.0.0.1:8000/history/{search_national_id.strip()}",headers=headers)
+        history_res = requests.get(f"{API_URL}/history/{search_national_id.strip()}",headers=headers)
           # Handle 401 Unauthorized cleanly instead of crashing when parsing JSON
         if history_res.status_code == 401:
             st.error("🔒 Unauthorized: Invalid or missing Officer API Key.")
